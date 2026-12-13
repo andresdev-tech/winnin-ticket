@@ -1,0 +1,59 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DATABASE_URL_UNPOOLED")
+}
+
+enum TicketStatus {
+  DISPONIBLE
+  REGISTRADO
+  PAGADO
+}
+
+model Board {
+  id          String          @id @default(cuid())
+  name        String
+  description String?
+  ticketPrice Decimal?        @db.Decimal(10, 2)
+  isActive    Boolean         @default(true)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  tickets     Ticket[]
+  history     TicketHistory[]
+}
+
+model Ticket {
+  id         String          @id @default(cuid())
+  boardId    String
+  board      Board           @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  number     Int
+  status     TicketStatus    @default(DISPONIBLE)
+  buyerName  String?
+  buyerPhone String?
+  updatedAt  DateTime        @updatedAt
+  history    TicketHistory[]
+
+  @@unique([boardId, number])
+  @@index([boardId, status])
+}
+
+model TicketHistory {
+  id             String       @id @default(cuid())
+  boardId        String
+  board          Board        @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  ticketId       String
+  ticket         Ticket       @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  ticketNumber   Int
+  previousStatus TicketStatus
+  newStatus      TicketStatus
+  buyerName      String?
+  buyerPhone     String?
+  action         String
+  createdAt      DateTime     @default(now())
+
+  @@index([boardId, createdAt])
+}
