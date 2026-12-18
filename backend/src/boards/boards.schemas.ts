@@ -6,7 +6,16 @@ export const TICKET_STATUS_VALUES = [
   'PAGADO',
 ] as const;
 
+export const MIN_BOARD_SIZE = 10;
+export const MAX_BOARD_SIZE = 100;
+
 export const createBoardSchema = z.object({
+  size: z.coerce
+    .number({ invalid_type_error: 'La cantidad de números debe ser un entero' })
+    .int('La cantidad de números debe ser un entero')
+    .min(MIN_BOARD_SIZE, `La tabla debe tener al menos ${MIN_BOARD_SIZE} números`)
+    .max(MAX_BOARD_SIZE, `La tabla puede tener máximo ${MAX_BOARD_SIZE} números (00 al 99)`)
+    .default(MAX_BOARD_SIZE),
   name: z
     .string()
     .trim()
@@ -32,7 +41,7 @@ export const ticketNumberSchema = z.coerce
   .number({ invalid_type_error: 'El número debe ser un entero válido' })
   .int('El número debe ser un entero')
   .min(0, 'El número mínimo permitido es 0')
-  .max(100, 'El número máximo permitido es 100');
+  .max(MAX_BOARD_SIZE - 1, 'El número máximo permitido es 99');
 
 export const updateTicketSchema = z
   .object({

@@ -22,6 +22,9 @@ export interface Board {
   name: string;
   description: string | null;
   ticketPrice: number | null;
+  size: number;
+  ownerName: string | null;
+  hasOwnerToken: boolean;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -40,4 +43,32 @@ export interface TicketHistoryItem {
   buyerPhone: string | null;
   action: string;
   createdAt: string;
+}
+
+export type ContactMethod = 'EMAIL' | 'PHONE';
+export type RequestStatus = 'PENDIENTE' | 'APROBADA' | 'RECHAZADA';
+
+export interface BoardRequest {
+  id: string;
+  requesterName: string;
+  contactMethod: ContactMethod;
+  contactValue: string;
+  boardName: string;
+  description: string | null;
+  size: number;
+  ticketPrice: number | null;
+  message: string | null;
+  status: RequestStatus;
+  adminNote: string | null;
+  boardId: string | null;
+  createdAt: string;
+}
+
+export interface ApprovedRequest {
+  requestId: string;
+  board: { id: string; name: string };
+  accessToken: string;
+  contactMethod: ContactMethod;
+  contactValue: string;
+  requesterName: string;
 }

@@ -8,6 +8,17 @@ datasource db {
   directUrl = env("DATABASE_URL_UNPOOLED")
 }
 
+enum ContactMethod {
+  EMAIL
+  PHONE
+}
+
+enum RequestStatus {
+  PENDIENTE
+  APROBADA
+  RECHAZADA
+}
+
 enum TicketStatus {
   DISPONIBLE
   REGISTRADO
@@ -19,11 +30,36 @@ model Board {
   name        String
   description String?
   ticketPrice Decimal?        @db.Decimal(10, 2)
+  size        Int             @default(100)
+  // Hash SHA-256 del token de acceso del dueño de la tabla (el token en claro nunca se guarda)
+  accessTokenHash String?     @unique
+  ownerName   String?
   isActive    Boolean         @default(true)
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
   tickets     Ticket[]
   history     TicketHistory[]
+  requests    BoardRequest[]
+}
+
+model BoardRequest {
+  id            String        @id @default(cuid())
+  requesterName String
+  contactMethod ContactMethod
+  contactValue  String
+  boardName     String
+  description   String?
+  size          Int
+  ticketPrice   Decimal?      @db.Decimal(10, 2)
+  message       String?
+  status        RequestStatus @default(PENDIENTE)
+  adminNote     String?
+  boardId       String?
+  board         Board?        @relation(fields: [boardId], references: [id], onDelete: SetNull)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([status, createdAt])
 }
 
 model Ticket {

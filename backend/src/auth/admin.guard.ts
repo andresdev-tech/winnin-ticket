@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { timingSafeEqual } from 'crypto';
 import type { Request } from 'express';
+import { failedAuthLimiter, getClientIp, getHeader } from './rate-limit';
 
 export function verifyAdminCode(providedCode: string | undefined): boolean {
   const expectedCode = process.env.ADMIN_ACCESS_CODE;
@@ -23,14 +24,34 @@ export function verifyAdminCode(providedCode: string | undefined): boolean {
   return timingSafeEqual(providedBuf, expectedBuf);
 }
 
+export function getAdminHeader(request: Request): string | undefined {
+  return getHeader(request, 'x-admin-code');
+}
+
+/**
+ * Verifica el código aplicando el límite de intentos por IP.
+ * Lanza 429 si la IP está bloqueada. Devuelve true/false según el código.
+ */
+export function checkAdminCodeWithLimit(
+  request: Request,
+  providedCode: string | undefined,
+): boolean {
+  const ip = getClientIp(request);
+  failedAuthLimiter.assertAllowed(ip);
+  if (verifyAdminCode(providedCode)) {
+    failedAuthLimiter.reset(ip);
+    return true;
+  }
+  failedAuthLimiter.hit(ip);
+  return false;
+}
+
 @Injectable()
 export class AdminGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest<Request>();
-    const rawHeader = request.headers['x-admin-code'];
-    const code = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
 
-    if (!verifyAdminCode(code)) {
+    if (!checkAdminCodeWithLimit(request, getAdminHeader(request))) {
       throw new UnauthorizedException(
         'Código administrativo inválido o faltante',
       );

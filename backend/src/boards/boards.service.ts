@@ -1,5 +1,10 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { TicketStatus } from '@prisma/client';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma, TicketStatus } from '@prisma/client';
+import { generateBoardToken, hashBoardToken } from '../auth/board-token';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateBoardDto, UpdateTicketDto } from './boards.schemas';
 
@@ -17,7 +22,7 @@ export class BoardsService {
       },
     });
 
-    return boards.map(({ tickets, ...board }) => {
+    return boards.map(({ tickets, accessTokenHash, ...board }) => {
       const summary = {
         total: tickets.length,
         disponibles: tickets.filter((t) => t.status === TicketStatus.DISPONIBLE)
@@ -28,13 +33,14 @@ export class BoardsService {
       };
       return {
         ...board,
+        hasOwnerToken: Boolean(accessTokenHash),
         ticketPrice: board.ticketPrice ? Number(board.ticketPrice) : null,
         summary,
       };
     });
   }
 
-  async findOne(boardId: string) {
+  async findOne(boardId: string, includeBuyerData = false) {
     const board = await this.prisma.board.findUnique({
       where: { id: boardId },
       include: {
@@ -60,26 +66,24 @@ export class BoardsService {
         .length,
     };
 
+    const tickets = includeBuyerData
+      ? board.tickets
+      : board.tickets.map((t) => ({ ...t, buyerName: null, buyerPhone: null }));
+
+    const { accessTokenHash, ...publicBoard } = board;
+
     return {
-      ...board,
+      ...publicBoard,
+      hasOwnerToken: Boolean(accessTokenHash),
+      tickets,
       ticketPrice: board.ticketPrice ? Number(board.ticketPrice) : null,
       summary,
     };
   }
 
   async create(dto: CreateBoardDto) {
-    const board = await this.prisma.board.create({
-      data: {
-        name: dto.name,
-        description: dto.description ? dto.description : null,
-        ticketPrice: dto.ticketPrice ?? null,
-        tickets: {
-          create: Array.from({ length: 101 }, (_, i) => ({
-            number: i,
-            status: TicketStatus.DISPONIBLE,
-          })),
-        },
-      },
+    const { accessTokenHash, ...board } = await this.prisma.board.create({
+      data: buildBoardCreateData(dto),
       include: {
         tickets: {
           orderBy: { number: 'asc' },
@@ -89,14 +93,34 @@ export class BoardsService {
 
     return {
       ...board,
+      hasOwnerToken: Boolean(accessTokenHash),
       ticketPrice: board.ticketPrice ? Number(board.ticketPrice) : null,
       summary: {
-        total: 101,
-        disponibles: 101,
+        total: dto.size,
+        disponibles: dto.size,
         registrados: 0,
         pagados: 0,
       },
     };
+  }
+
+  async regenerateToken(boardId: string) {
+    const board = await this.prisma.board.findUnique({
+      where: { id: boardId },
+      select: { id: true },
+    });
+    if (!board) {
+      throw new NotFoundException('Tabla no encontrada');
+    }
+
+    const accessToken = generateBoardToken();
+    await this.prisma.board.update({
+      where: { id: boardId },
+      data: { accessTokenHash: hashBoardToken(accessToken) },
+    });
+
+    // El token en claro solo se devuelve aquí, una vez
+    return { boardId, accessToken };
   }
 
   async remove(boardId: string) {
@@ -116,67 +140,75 @@ export class BoardsService {
     ticketNumber: number,
     dto: UpdateTicketDto,
   ) {
-    const existing = await this.prisma.ticket.findUnique({
-      where: {
-        boardId_number: {
-          boardId,
-          number: ticketNumber,
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.ticket.findUnique({
+        where: {
+          boardId_number: {
+            boardId,
+            number: ticketNumber,
+          },
         },
-      },
-    });
+      });
 
-    if (!existing) {
-      throw new NotFoundException(
-        `No se encontró el número ${ticketNumber} en esta tabla`,
-      );
-    }
+      if (!existing) {
+        throw new NotFoundException(
+          `No se encontró el número ${ticketNumber} en esta tabla`,
+        );
+      }
 
-    const cleanName = dto.buyerName?.trim() || null;
-    const cleanPhone = dto.buyerPhone?.trim() || null;
+      const cleanName = dto.buyerName?.trim() || null;
+      const cleanPhone = dto.buyerPhone?.trim() || null;
 
-    // Regla automática: si se ingresa nombre y no se especificó estado explícito, pasa a REGISTRADO
-    let nextStatus: TicketStatus;
-    if (dto.status) {
-      nextStatus = dto.status as TicketStatus;
-    } else if (cleanName) {
-      nextStatus =
-        existing.status === TicketStatus.PAGADO
-          ? TicketStatus.PAGADO
-          : TicketStatus.REGISTRADO;
-    } else {
-      nextStatus = TicketStatus.DISPONIBLE;
-    }
+      // Regla automática: si se ingresa nombre y no se especificó estado explícito, pasa a REGISTRADO
+      let nextStatus: TicketStatus;
+      if (dto.status) {
+        nextStatus = dto.status as TicketStatus;
+      } else if (cleanName) {
+        nextStatus =
+          existing.status === TicketStatus.PAGADO
+            ? TicketStatus.PAGADO
+            : TicketStatus.REGISTRADO;
+      } else {
+        nextStatus = TicketStatus.DISPONIBLE;
+      }
 
-    const finalBuyerName =
-      nextStatus === TicketStatus.DISPONIBLE ? null : cleanName;
-    const finalBuyerPhone =
-      nextStatus === TicketStatus.DISPONIBLE ? null : cleanPhone;
+      const finalBuyerName =
+        nextStatus === TicketStatus.DISPONIBLE ? null : cleanName;
+      const finalBuyerPhone =
+        nextStatus === TicketStatus.DISPONIBLE ? null : cleanPhone;
 
-    let action = 'ACTUALIZADO';
-    if (nextStatus === TicketStatus.DISPONIBLE) {
-      action = 'LIBERADO';
-    } else if (
-      existing.status === TicketStatus.DISPONIBLE &&
-      nextStatus === TicketStatus.REGISTRADO
-    ) {
-      action = 'REGISTRADO';
-    } else if (nextStatus === TicketStatus.PAGADO) {
-      action =
-        existing.status === TicketStatus.PAGADO
-          ? 'DATOS_ACTUALIZADOS'
-          : 'MARCADO_PAGADO';
-    }
+      let action = 'ACTUALIZADO';
+      if (nextStatus === TicketStatus.DISPONIBLE) {
+        action = 'LIBERADO';
+      } else if (
+        existing.status === TicketStatus.DISPONIBLE &&
+        nextStatus === TicketStatus.REGISTRADO
+      ) {
+        action = 'REGISTRADO';
+      } else if (nextStatus === TicketStatus.PAGADO) {
+        action =
+          existing.status === TicketStatus.PAGADO
+            ? 'DATOS_ACTUALIZADOS'
+            : 'MARCADO_PAGADO';
+      }
 
-    const [updatedTicket] = await this.prisma.$transaction([
-      this.prisma.ticket.update({
-        where: { id: existing.id },
+      // Bloqueo optimista: solo actualiza si nadie modificó el ticket desde que lo leímos
+      const { count } = await tx.ticket.updateMany({
+        where: { id: existing.id, updatedAt: existing.updatedAt },
         data: {
           status: nextStatus,
           buyerName: finalBuyerName,
           buyerPhone: finalBuyerPhone,
         },
-      }),
-      this.prisma.ticketHistory.create({
+      });
+
+      if (count === 0) {
+        throw new ConflictException(
+          `El número ${ticketNumber} fue modificado por otra persona. Recarga e inténtalo de nuevo.`,
+        );
+      }
+
+      await tx.ticketHistory.create({
         data: {
           boardId,
           ticketId: existing.id,
@@ -187,10 +219,10 @@ export class BoardsService {
           buyerPhone: finalBuyerPhone,
           action,
         },
-      }),
-    ]);
+      });
 
-    return updatedTicket;
+      return tx.ticket.findUniqueOrThrow({ where: { id: existing.id } });
+    });
   }
 
   async getHistory(boardId: string) {
@@ -208,4 +240,24 @@ export class BoardsService {
       take: 200,
     });
   }
+}
+
+/** Datos para crear una tabla con sus números 00..size-1 (reutilizado por solicitudes). */
+export function buildBoardCreateData(
+  dto: CreateBoardDto & { ownerName?: string | null; accessTokenHash?: string | null },
+): Prisma.BoardCreateInput {
+  return {
+    name: dto.name,
+    description: dto.description ? dto.description : null,
+    ticketPrice: dto.ticketPrice ?? null,
+    size: dto.size,
+    ownerName: dto.ownerName ?? null,
+    accessTokenHash: dto.accessTokenHash ?? null,
+    tickets: {
+      create: Array.from({ length: dto.size }, (_, i) => ({
+        number: i,
+        status: TicketStatus.DISPONIBLE,
+      })),
+    },
+  };
 }

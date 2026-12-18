@@ -16,15 +16,15 @@ async function initApp() {
 
     app.setGlobalPrefix('api');
 
-    const allowedOrigins = (process.env.FRONTEND_URL || '*')
+    const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173')
       .split(',')
       .map((origin) => origin.trim())
       .filter(Boolean);
 
     app.enableCors({
-      origin: allowedOrigins.includes('*') ? true : allowedOrigins,
+      origin: allowedOrigins,
       methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'x-admin-code'],
+      allowedHeaders: ['Content-Type', 'x-admin-code', 'x-board-token'],
     });
 
     await app.init();
