@@ -36,6 +36,11 @@ export function checkAdminCodeWithLimit(
   request: Request,
   providedCode: string | undefined,
 ): boolean {
+  // Sin código no es un intento de adivinarlo: 401 normal, sin sumar al límite
+  if (!providedCode) {
+    return false;
+  }
+
   const ip = getClientIp(request);
   failedAuthLimiter.assertAllowed(ip);
   if (verifyAdminCode(providedCode)) {

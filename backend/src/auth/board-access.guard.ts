@@ -46,14 +46,17 @@ export class BoardAccessGuard implements CanActivate {
       throw new UnauthorizedException('Código administrativo inválido');
     }
 
-    const ip = getClientIp(request);
-    failedAuthLimiter.assertAllowed(ip);
-    const rawId = request.params.boardId;
-    const boardId = Array.isArray(rawId) ? rawId[0] : rawId;
-    if (boardId && (await tokenOwnsBoard(this.prisma, boardId, boardToken))) {
-      return true;
+    // Solo un token enviado y erróneo cuenta como intento fallido
+    if (boardToken) {
+      const ip = getClientIp(request);
+      failedAuthLimiter.assertAllowed(ip);
+      const rawId = request.params.boardId;
+      const boardId = Array.isArray(rawId) ? rawId[0] : rawId;
+      if (boardId && (await tokenOwnsBoard(this.prisma, boardId, boardToken))) {
+        return true;
+      }
+      failedAuthLimiter.hit(ip);
     }
-    if (boardToken) failedAuthLimiter.hit(ip);
     throw new UnauthorizedException(
       'No tienes permiso para modificar esta tabla',
     );
